@@ -18,6 +18,22 @@ jobs:
           sudo apt-get install -y unzip wget openjdk-17-jdk python3-pip
           pip install gdown
 
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
       - name: Download Desert Racing
         run: |
           gdown "https://drive.google.com/uc?id=1umUfob275MVQLh9Jr3tmwMSQKAqSEV-P" -O game.zip
@@ -39,12 +55,62 @@ jobs:
           version: 4.3.0
           use-dotnet: false
 
-      - name: Install Android export templates
+      - name: Download Godot Android templates
+        run: |
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          unzip -q templates.tpz -d /tmp/godot-templates
+          cp -r /tmp/godot-templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Fix export preset configuration
+        run: |
+          python3 - <<'PY'
+          import configparser
+          import os
+
+          path = os.path.join(os.environ["PROJECT_DIR"], "export_presets.cfg")
+          if not os.path.isfile(path):
+              raise SystemExit("ERROR: export_presets.cfg is missing")
+
+          config = configparser.ConfigParser(interpolation=None)
+          config.read(path)
+
+          for section in config.sections():
+              if section.startswith("preset."):
+                  if not config.has_option(section, "include_filter"):
+                      config.set(section, "include_filter", "")
+                  if not config.has_option(section, "exclude_filter"):
+                      config.set(section, "exclude_filter", "")
+
+          with open(path, "w") as f:
+              config.write(f)
+
+          if not any(
+              config.get(s, "name", fallback="") == "Android"
+              for s in config.sections()
+              if s.startswith("preset.")
+          ):
+              raise SystemExit("ERROR: Android export preset not found")
+
+          print("Export preset configuration checked.")
+          PY
+
+      - name: Configure Godot Android paths
         run: |
           mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-4.tres <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+      - name: Import Godot project
+        run: |
           godot --headless --editor --path "$PROJECT_DIR" --quit
 
-      - name: Build Android APK
+      - name: Build Desert Racing APK
         run: |
           godot --headless --path "$PROJECT_DIR" \
             --export-debug "Android" Desert-Racing.apk
