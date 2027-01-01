@@ -1,0 +1,48 @@
+name: Desert Racing APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download game from Google Drive
+        run: |
+          pip install gdown
+          gdown "https://drive.google.com/uc?id=1umUfob275MVQLh9Jr3tmwMSQKAqSEV-P" -O game.zip
+          unzip -q game.zip -d game
+
+      - name: Locate project
+        run: |
+          PROJECT=$(find game -name project.godot -print -quit)
+          if [ -z "$PROJECT" ]; then
+            echo "project.godot not found"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> $GITHUB_ENV
+
+      - name: Setup Godot 4.3
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.3
+          use-dotnet: false
+
+      - name: Install Android export templates
+        run: |
+          godot --headless --editor --path "$PROJECT_DIR" --quit
+
+      - name: Build APK
+        run: |
+          godot --headless --path "$PROJECT_DIR" \
+            --export-debug "Android" Desert-Racing.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Desert-Racing-APK
+          path: Desert-Racing.apk
