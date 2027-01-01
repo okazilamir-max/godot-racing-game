@@ -9,11 +9,11 @@ permissions:
 
 jobs:
   build:
-    name: Build Desert Racing 1
+    name: Build Android APK
     runs-on: ubuntu-22.04
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Python
@@ -21,26 +21,26 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y unzip zip wget openjdk-17-jdk
-          pip install --upgrade pip
-          pip install gdown
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-      - name: Download Game from Google Drive
+      - name: Download game from Google Drive
         run: |
+          pip install gdown
           gdown "https://drive.google.com/uc?id=1qAHQPVle7dcIiemFK8zTsciYxgTD6kuc" -O game.zip
           unzip -t game.zip
           mkdir -p game
           unzip -q game.zip -d game
 
-      - name: Locate Godot Project
+      - name: Locate Godot project
         run: |
           PROJECT=$(find game -name project.godot -print -quit)
 
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot not found"
+            echo "Godot project not found!"
             exit 1
           fi
 
@@ -53,25 +53,23 @@ jobs:
           fi
 
           grep -q 'name="Android"' "$PROJECT_DIR/export_presets.cfg" || {
-            echo "ERROR: Android export preset not found"
+            echo "Android export preset not found!"
             exit 1
           }
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
 
-      - name: Install Android SDK Packages
+      - name: Install Android SDK components
         run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          yes | sdkmanager --licenses
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
 
-      - name: Build Android APK
+      - name: Build APK
         uses: firebelley/godot-export@v6.0.0
         with:
           godot_executable_download_url: https://downloads.tuxfamily.org/godotengine/4.3/Godot_v4.3-stable_linux.x86_64.zip
@@ -81,16 +79,12 @@ jobs:
           archive_output: false
           verbose: true
 
-      - name: Find and Prepare APK
+      - name: Prepare APK
         run: |
-          APK=$(find game -type f -name "*.apk" -print -quit)
+          APK=$(find . -type f -name "*.apk" -print -quit)
 
           if [ -z "$APK" ]; then
-            APK=$(find . -type f -name "*.apk" -print -quit)
-          fi
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated"
+            echo "ERROR: APK was not generated!"
             exit 1
           fi
 
@@ -99,7 +93,7 @@ jobs:
 
           ls -lh release/
 
-      - name: Upload Final APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Desert-Racing-1-APK
