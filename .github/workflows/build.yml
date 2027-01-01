@@ -15,10 +15,10 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y unzip wget openjdk-17-jdk python3-pip
-          pip install gdown
+          sudo apt-get install -y unzip wget python3-pip
+          python3 -m pip install --user gdown
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -26,28 +26,34 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
 
       - name: Install Android SDK packages
         run: |
           sdkmanager --install \
-            "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0"
 
       - name: Download Desert Racing
         run: |
-          gdown "https://drive.google.com/uc?id=1umUfob275MVQLh9Jr3tmwMSQKAqSEV-P" -O game.zip
+          python3 -m gdown \
+            "https://drive.google.com/uc?id=1umUfob275MVQLh9Jr3tmwMSQKAqSEV-P" \
+            -O game.zip
+
           mkdir -p game
           unzip -q game.zip -d game
 
       - name: Find Godot project
         run: |
           PROJECT=$(find game -name project.godot -print -quit)
+
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot not found"
+            echo "ERROR: project.godot not found in ZIP"
             exit 1
           fi
-          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> $GITHUB_ENV
+
+          echo "PROJECT_DIR=$(dirname "$PROJECT")" >> "$GITHUB_ENV"
 
       - name: Setup Godot 4.3
         uses: chickensoft-games/setup-godot@v2
@@ -57,47 +63,82 @@ jobs:
 
       - name: Download Godot Android templates
         run: |
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O templates.tpz
-          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
-          unzip -q templates.tpz -d /tmp/godot-templates
-          cp -r /tmp/godot-templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
+          wget -q \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
+            -O templates.tpz
 
-      - name: Fix export preset configuration
+          mkdir -p ~/.local/share/godot/export_templates/4.3.stable
+          mkdir -p /tmp/godot-templates
+
+          unzip -q templates.tpz -d /tmp/godot-templates
+
+          cp -r /tmp/godot-templates/templates/. \
+            ~/.local/share/godot/export_templates/4.3.stable/
+
+      - name: Check Android export preset
         run: |
           python3 - <<'PY'
-          import configparser
           import os
+          import re
 
-          path = os.path.join(os.environ["PROJECT_DIR"], "export_presets.cfg")
+          path = os.path.join(
+              os.environ["PROJECT_DIR"],
+              "export_presets.cfg"
+          )
+
           if not os.path.isfile(path):
               raise SystemExit("ERROR: export_presets.cfg is missing")
 
-          config = configparser.ConfigParser(interpolation=None)
-          config.read(path)
+          with open(path, "r", encoding="utf-8") as f:
+              lines = f.read().splitlines()
 
-          for section in config.sections():
-              if section.startswith("preset."):
-                  if not config.has_option(section, "include_filter"):
-                      config.set(section, "include_filter", "")
-                  if not config.has_option(section, "exclude_filter"):
-                      config.set(section, "exclude_filter", "")
+          sections = []
+          for i, line in enumerate(lines):
+              if re.fullmatch(r"\[preset\.\d+\]", line.strip()):
+                  sections.append(i)
 
-          with open(path, "w") as f:
-              config.write(f)
+          android_found = False
 
-          if not any(
-              config.get(s, "name", fallback="") == "Android"
-              for s in config.sections()
-              if s.startswith("preset.")
-          ):
+          for index, start in enumerate(sections):
+              end = sections[index + 1] if index + 1 < len(sections) else len(lines)
+              section = lines[start:end]
+
+              if any(
+                  re.match(r'\s*name\s*=\s*"Android"', line)
+                  for line in section
+              ):
+                  android_found = True
+
+              existing = set()
+              for line in section[1:]:
+                  match = re.match(r"\s*([A-Za-z0-9_]+)\s*=", line)
+                  if match:
+                      existing.add(match.group(1))
+
+              additions = []
+              if "include_filter" not in existing:
+                  additions.append('include_filter = ""')
+              if "exclude_filter" not in existing:
+                  additions.append('exclude_filter = ""')
+
+              if additions:
+                  lines[end:end] = additions
+                  for later in range(index + 1, len(sections)):
+                      sections[later] += len(additions)
+
+          if not android_found:
               raise SystemExit("ERROR: Android export preset not found")
 
-          print("Export preset configuration checked.")
+          with open(path, "w", encoding="utf-8") as f:
+              f.write("\n".join(lines) + "\n")
+
+          print("Android export preset checked.")
           PY
 
       - name: Configure Godot Android paths
         run: |
           mkdir -p ~/.config/godot
+
           cat > ~/.config/godot/editor_settings-4.tres <<EOF
           [gd_resource type="EditorSettings" format=3]
 
@@ -108,12 +149,16 @@ jobs:
 
       - name: Import Godot project
         run: |
-          godot --headless --editor --path "$PROJECT_DIR" --quit
+          godot --headless --editor \
+            --path "$PROJECT_DIR" \
+            --quit
 
       - name: Build Desert Racing APK
         run: |
-          godot --headless --path "$PROJECT_DIR" \
-            --export-debug "Android" Desert-Racing.apk
+          godot --headless \
+            --path "$PROJECT_DIR" \
+            --export-debug "Android" \
+            "$GITHUB_WORKSPACE/Desert-Racing.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
