@@ -1,3 +1,4 @@
+
 name: Desert Racing APK
 
 on:
@@ -5,23 +6,29 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download game from Google Drive
+      - name: Install dependencies
         run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip wget openjdk-17-jdk python3-pip
           pip install gdown
+
+      - name: Download Desert Racing
+        run: |
           gdown "https://drive.google.com/uc?id=1umUfob275MVQLh9Jr3tmwMSQKAqSEV-P" -O game.zip
+          mkdir -p game
           unzip -q game.zip -d game
 
-      - name: Locate project
+      - name: Find Godot project
         run: |
           PROJECT=$(find game -name project.godot -print -quit)
           if [ -z "$PROJECT" ]; then
-            echo "project.godot not found"
+            echo "ERROR: project.godot not found"
             exit 1
           fi
           echo "PROJECT_DIR=$(dirname "$PROJECT")" >> $GITHUB_ENV
@@ -29,14 +36,15 @@ jobs:
       - name: Setup Godot 4.3
         uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.3
+          version: 4.3.0
           use-dotnet: false
 
       - name: Install Android export templates
         run: |
+          mkdir -p ~/.config/godot
           godot --headless --editor --path "$PROJECT_DIR" --quit
 
-      - name: Build APK
+      - name: Build Android APK
         run: |
           godot --headless --path "$PROJECT_DIR" \
             --export-debug "Android" Desert-Racing.apk
@@ -46,3 +54,4 @@ jobs:
         with:
           name: Desert-Racing-APK
           path: Desert-Racing.apk
+          if-no-files-found: error
