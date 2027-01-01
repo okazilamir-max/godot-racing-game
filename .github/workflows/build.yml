@@ -41,7 +41,7 @@ jobs:
           PROJECT=$(find game -name project.godot -print -quit)
 
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot was not found!"
+            echo "ERROR: project.godot not found!"
             exit 1
           fi
 
@@ -56,16 +56,95 @@ jobs:
           echo "REL_PROJECT_PATH=$REL_PROJECT_PATH" >> "$GITHUB_ENV"
 
           if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
-            echo "ERROR: export_presets.cfg is missing!"
+            echo "ERROR: export_presets.cfg not found!"
             exit 1
           fi
 
-          if ! grep -q 'name="Android"' "$PROJECT_DIR/export_presets.cfg"; then
-            echo "ERROR: Android export preset is missing!"
-            exit 1
-          fi
+      - name: Create Android signing keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/desert-racing.keystore" \
+            -storepass DesertRacing2027 \
+            -keypass DesertRacing2027 \
+            -alias desertracing \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Desert Racing 1, OU=Games, O=Asoma, C=DZ"
 
-          echo "Godot project found: $PROJECT_DIR"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/desert-racing.keystore" >> "$GITHUB_ENV"
+
+      - name: Configure Android signing
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path(os.environ["PROJECT_DIR"]) / "export_presets.cfg"
+          lines = path.read_text(encoding="utf-8").splitlines()
+
+          android_section = None
+
+          for line in lines:
+              match = re.match(r'\[preset\.(\d+)\]', line)
+              if match:
+                  android_section = None
+
+              if line.strip() == '[preset.' + match.group(1) + ']' if match else False:
+                  pass
+
+          current = None
+          android_index = None
+
+          for line in lines:
+              match = re.match(r'\[preset\.(\d+)\]', line)
+              if match:
+                  current = match.group(1)
+
+              if current is not None and line.strip() == f'name="Android"':
+                  android_index = current
+
+          if android_index is None:
+              raise SystemExit("Android export preset was not found!")
+
+          section = f"[preset.{android_index}.options]"
+          start = next(
+              (i for i, line in enumerate(lines) if line.strip() == section),
+              None
+          )
+
+          if start is None:
+              raise SystemExit("Android preset options section was not found!")
+
+          end = start + 1
+          while end < len(lines) and not lines[end].startswith("["):
+              end += 1
+
+          settings = {
+              "keystore/release": os.environ["KEYSTORE_PATH"],
+              "keystore/release_user": "desertracing",
+              "keystore/release_password": "DesertRacing2027",
+          }
+
+          for key, value in settings.items():
+              escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+              replacement = f'{key}="{escaped}"'
+              found = False
+
+              for i in range(start + 1, end):
+                  if lines[i].startswith(key + "="):
+                      lines[i] = replacement
+                      found = True
+                      break
+
+              if not found:
+                  lines.insert(end, replacement)
+                  end += 1
+
+          path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          print("Android release signing configured successfully.")
+          PY
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v4
@@ -89,18 +168,15 @@ jobs:
 
       - name: Prepare APK
         run: |
-          APK=$(find release -type f -name "*.apk" -print -quit)
+          APK=$(find release -type f -name "*.apk" ! -name "Desert Racing 1.apk" -print -quit)
 
           if [ -z "$APK" ]; then
             echo "ERROR: APK was not generated!"
-            echo "Files in release directory:"
-            find release -maxdepth 4 -type f
+            find release -type f
             exit 1
           fi
 
           cp "$APK" "release/Desert Racing 1.apk"
-
-          echo "APK ready:"
           ls -lh "release/Desert Racing 1.apk"
 
       - name: Upload APK
