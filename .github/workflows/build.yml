@@ -38,7 +38,7 @@ jobs:
       - name: Download Desert Racing
         run: |
           python3 -m gdown \
-            "https://drive.google.com/uc?id=1umUfob275MVQLh9Jr3tmwMSQKAqSEV-P" \
+            "https://drive.google.com/uc?id=1k2Cz7SvAuWbXw1QOV8UPGCyPVs32BBV1" \
             -O game.zip
 
           mkdir -p game
