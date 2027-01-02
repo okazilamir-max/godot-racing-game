@@ -1,188 +1,177 @@
-
 name: Desert Racing 1 - Android APK
 
 on:
-  workflow_dispatch:
+workflow_dispatch:
 
 permissions:
-  contents: read
+contents: read
 
 jobs:
-  build:
-    name: Build Desert Racing 1 APK
-    runs-on: ubuntu-22.04
+build:
+name: Build Desert Racing 1 APK
+runs-on: ubuntu-22.04
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
 
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
+  - name: Setup Python
+    uses: actions/setup-python@v5
+    with:
+      python-version: '3.11'
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+  - name: Setup Java
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: '17'
 
-      - name: Download game from Google Drive
-        run: |
-          pip install gdown
-          gdown "https://drive.google.com/uc?id=1qAHQPVle7dcIiemFK8zTsciYxgTD6kuc" -O game.zip
+  - name: Download game from Google Drive
+    run: |
+      pip install gdown
+      gdown "https://drive.google.com/uc?id=1TpquQP-_L15vfxrvfqXKgkJq3v7k4hyD" -O game.zip
 
-          unzip -t game.zip
-          mkdir -p game
-          unzip -q game.zip -d game
+      unzip -t game.zip
+      mkdir -p game
+      unzip -q game.zip -d game
 
-      - name: Locate Godot project
-        run: |
-          PROJECT=$(find game -name project.godot -print -quit)
+  - name: Locate Godot project
+    run: |
+      PROJECT=$(find game -name project.godot -print -quit)
 
-          if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot not found!"
-            exit 1
-          fi
+      if [ -z "$PROJECT" ]; then
+        echo "ERROR: project.godot not found!"
+        exit 1
+      fi
 
-          PROJECT_DIR=$(dirname "$PROJECT")
-          REL_PROJECT_PATH="${PROJECT_DIR#"$GITHUB_WORKSPACE"/}"
+      PROJECT_DIR=$(dirname "$PROJECT")
+      REL_PROJECT_PATH="${PROJECT_DIR#"$GITHUB_WORKSPACE"/}"
 
-          if [ "$PROJECT_DIR" = "$GITHUB_WORKSPACE" ]; then
-            REL_PROJECT_PATH="./"
-          fi
+      if [ "$PROJECT_DIR" = "$GITHUB_WORKSPACE" ]; then
+        REL_PROJECT_PATH="./"
+      fi
 
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "REL_PROJECT_PATH=$REL_PROJECT_PATH" >> "$GITHUB_ENV"
+      echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+      echo "REL_PROJECT_PATH=$REL_PROJECT_PATH" >> "$GITHUB_ENV"
 
-          if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
-            echo "ERROR: export_presets.cfg not found!"
-            exit 1
-          fi
+      if [ ! -f "$PROJECT_DIR/export_presets.cfg" ]; then
+        echo "ERROR: export_presets.cfg not found!"
+        exit 1
+      fi
 
-      - name: Create Android signing keystore
-        run: |
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/desert-racing.keystore" \
-            -storepass DesertRacing2027 \
-            -keypass DesertRacing2027 \
-            -alias desertracing \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Desert Racing 1, OU=Games, O=Asoma, C=DZ"
+  - name: Create Android signing keystore
+    run: |
+      keytool -genkeypair -v \
+        -keystore "$RUNNER_TEMP/desert-racing.keystore" \
+        -storepass DesertRacing2027 \
+        -keypass DesertRacing2027 \
+        -alias desertracing \
+        -keyalg RSA \
+        -keysize 2048 \
+        -validity 10000 \
+        -dname "CN=Desert Racing 1, OU=Games, O=Asoma, C=DZ"
 
-          echo "KEYSTORE_PATH=$RUNNER_TEMP/desert-racing.keystore" >> "$GITHUB_ENV"
+      echo "KEYSTORE_PATH=$RUNNER_TEMP/desert-racing.keystore" >> "$GITHUB_ENV"
 
-      - name: Configure Android signing
-        run: |
-          python - <<'PY'
-          import os
-          import re
-          from pathlib import Path
+  - name: Configure Android signing
+    run: |
+      python - <<'PY'
+      import os
+      from pathlib import Path
+      import re
 
-          path = Path(os.environ["PROJECT_DIR"]) / "export_presets.cfg"
-          lines = path.read_text(encoding="utf-8").splitlines()
+      path = Path(os.environ["PROJECT_DIR"]) / "export_presets.cfg"
+      lines = path.read_text(encoding="utf-8").splitlines()
 
-          android_section = None
+      current = None
+      android_index = None
 
-          for line in lines:
-              match = re.match(r'\[preset\.(\d+)\]', line)
-              if match:
-                  android_section = None
+      for line in lines:
+          match = re.match(r'\[preset\.(\d+)\]', line)
+          if match:
+              current = match.group(1)
 
-              if line.strip() == '[preset.' + match.group(1) + ']' if match else False:
-                  pass
+          if current is not None and line.strip() == 'name="Android"':
+              android_index = current
 
-          current = None
-          android_index = None
+      if android_index is None:
+          raise SystemExit("Android export preset was not found!")
 
-          for line in lines:
-              match = re.match(r'\[preset\.(\d+)\]', line)
-              if match:
-                  current = match.group(1)
+      section = f"[preset.{android_index}.options]"
+      start = next(
+          (i for i, line in enumerate(lines) if line.strip() == section),
+          None
+      )
 
-              if current is not None and line.strip() == f'name="Android"':
-                  android_index = current
+      if start is None:
+          raise SystemExit("Android preset options section was not found!")
 
-          if android_index is None:
-              raise SystemExit("Android export preset was not found!")
+      end = start + 1
+      while end < len(lines) and not lines[end].startswith("["):
+          end += 1
 
-          section = f"[preset.{android_index}.options]"
-          start = next(
-              (i for i, line in enumerate(lines) if line.strip() == section),
-              None
-          )
+      settings = {
+          "keystore/release": os.environ["KEYSTORE_PATH"],
+          "keystore/release_user": "desertracing",
+          "keystore/release_password": "DesertRacing2027",
+      }
 
-          if start is None:
-              raise SystemExit("Android preset options section was not found!")
+      for key, value in settings.items():
+          escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+          replacement = f'{key}="{escaped}"'
+          found = False
 
-          end = start + 1
-          while end < len(lines) and not lines[end].startswith("["):
+          for i in range(start + 1, end):
+              if lines[i].startswith(key + "="):
+                  lines[i] = replacement
+                  found = True
+                  break
+
+          if not found:
+              lines.insert(end, replacement)
               end += 1
 
-          settings = {
-              "keystore/release": os.environ["KEYSTORE_PATH"],
-              "keystore/release_user": "desertracing",
-              "keystore/release_password": "DesertRacing2027",
-          }
+      path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+      print("Android release signing configured successfully.")
+      PY
 
-          for key, value in settings.items():
-              escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-              replacement = f'{key}="{escaped}"'
-              found = False
+  - name: Setup Android SDK
+    uses: android-actions/setup-android@v4
 
-              for i in range(start + 1, end):
-                  if lines[i].startswith(key + "="):
-                      lines[i] = replacement
-                      found = True
-                      break
+  - name: Install Android SDK components
+    run: |
+      sdkmanager --install \
+        "platforms;android-34" \
+        "build-tools;34.0.0"
 
-              if not found:
-                  lines.insert(end, replacement)
-                  end += 1
+  - name: Export Android APK
+    uses: firebelley/godot-export@v6.0.0
+    with:
+      godot_executable_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+      godot_export_templates_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+      relative_project_path: ${{ env.REL_PROJECT_PATH }}
+      presets_to_export: Android
+      relative_export_path: ./release
+      archive_output: false
+      verbose: true
 
-          path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          print("Android release signing configured successfully.")
-          PY
+  - name: Prepare APK
+    run: |
+      APK=$(find release -type f -name "*.apk" ! -name "Desert Racing 1.apk" -print -quit)
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
+      if [ -z "$APK" ]; then
+        echo "ERROR: APK was not generated!"
+        find release -type f
+        exit 1
+      fi
 
-      - name: Install Android SDK components
-        run: |
-          sdkmanager --install \
-            "platforms;android-34" \
-            "build-tools;34.0.0"
+      cp "$APK" "release/Desert Racing 1.apk"
+      ls -lh "release/Desert Racing 1.apk"
 
-      - name: Export Android APK
-        uses: firebelley/godot-export@v6.0.0
-        with:
-          godot_executable_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
-          godot_export_templates_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          relative_project_path: ${{ env.REL_PROJECT_PATH }}
-          presets_to_export: Android
-          relative_export_path: ./release
-          archive_output: false
-          verbose: true
-
-      - name: Prepare APK
-        run: |
-          APK=$(find release -type f -name "*.apk" ! -name "Desert Racing 1.apk" -print -quit)
-
-          if [ -z "$APK" ]; then
-            echo "ERROR: APK was not generated!"
-            find release -type f
-            exit 1
-          fi
-
-          cp "$APK" "release/Desert Racing 1.apk"
-          ls -lh "release/Desert Racing 1.apk"
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Desert-Racing-1-APK
-          path: release/Desert Racing 1.apk
-          if-no-files-found: error
-          retention-days: 7
+  - name: Upload APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: Desert-Racing-1-APK
+      path: release/Desert Racing 1.apk
+      if-no-files-found: error
+      retention-days: 7
